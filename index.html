@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Knight's Tour</title>
+<style>
+  :root {
+    --bg: #f6f1e7; --fg: #2b2118; --muted: #6f6355; --card: #fffaf1; --line: #d8ccb8;
+    --light: #f0d9b5; --dark: #b58863; --accent: #2f6f4f; --bad: #c62828; --bad-soft: rgba(198,40,40,.16);
+    --good-soft: rgba(47,111,79,.18); --hi: #e0a526;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1b1714; --fg: #efe6d8; --muted: #a8998a; --card: #25201b; --line: #3d342c;
+      --light: #c9b18f; --dark: #8a6646; --accent: #6cc59a; --bad: #ff5a5a; --bad-soft: rgba(255,90,90,.2);
+      --good-soft: rgba(108,197,154,.2); --hi: #f2c14e; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { margin: 0 0 4px; font-size: 1.8rem; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  label { font-weight: 600; }
+  select, button, input[type=number] { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--fg); cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; border-color: transparent; }
+  button:disabled { opacity: .45; cursor: default; }
+  .stats { display: flex; justify-content: space-between; gap: 10px; margin: 0 0 10px; font-weight: 600; flex-wrap: wrap; }
+  .actions { margin-top: 14px; }
+  #msg { margin-top: 14px; padding: 12px 14px; border-radius: 10px; min-height: 48px; border: 1px solid var(--line);
+    background: var(--card); }
+  #msg.bad { border-color: var(--bad); }
+  #msg.win { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+  .help { color: var(--muted); font-size: .9rem; margin-top: 18px; }
+  .square { position: relative; width: 100%; aspect-ratio: 1; }
+  #board { display: grid; width: 100%; height: 100%; border: 3px solid var(--fg); border-radius: 4px; overflow: hidden; }
+  .cell { position: relative; display: flex; align-items: center; justify-content: center; cursor: pointer;
+    user-select: none; font-weight: 700; color: rgba(0,0,0,.55); }
+  .cell.l { background: var(--light); } .cell.d { background: var(--dark); }
+  .cell.visited::before { content: ""; position: absolute; inset: 0; background: rgba(0,0,0,.14); }
+  .cell.move::after { content: ""; position: absolute; width: 30%; height: 30%; border-radius: 50%;
+    background: var(--accent); opacity: .75; }
+  .cell.hint::after { background: var(--hi); opacity: 1; width: 40%; height: 40%; }
+  .cell.dead { box-shadow: inset 0 0 0 3px var(--bad); }
+  .cell span { position: relative; z-index: 1; }
+  .knight { font-size: 1.9em; color: #111; line-height: 1; }
+  svg#path { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>♞ Knight's Tour</h1>
+  <p class="sub">Move a chess knight so that it visits every square of the board exactly once.</p>
+  <div class="card row">
+    <label for="size">Board size:</label>
+    <select id="size"></select>
+    <button class="primary" id="new">New game</button>
+  </div>
+  <div style="height:16px"></div>
+  <div class="stats"><span id="count"></span><span id="status"></span></div>
+  <div class="square"><div id="board"></div><svg id="path"></svg></div>
+  <div id="msg"></div>
+  <div class="actions row">
+    <button id="undo">Undo</button>
+    <button id="hint">💡 Hint</button>
+    <button id="solve">Solve from here</button>
+  </div>
+  <p class="help">Click any square to place the knight, then click one of the green dots to jump there.
+    A knight moves in an "L": two squares one way and one square sideways.
+    <b>Hint</b> uses Warnsdorff's rule: go to the square with the fewest onward moves.
+    <b>Solve from here</b> finishes the tour with a backtracking search (if it is still possible).</p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const JUMPS = [[1,2],[2,1],[2,-1],[1,-2],[-1,-2],[-2,-1],[-2,1],[-1,2]];
+const FILES = "abcdefgh";
+for (let n = 5; n <= 8; n++) $("size").add(new Option(`${n} × ${n}`, n, n === 8, n === 8));
+let N = 8, path = [], hintSq = null, timer = null;
+
+const key = (r, c) => r * N + c;
+const name = (r, c) => FILES[c] + (N - r);
+const inside = (r, c) => r >= 0 && c >= 0 && r < N && c < N;
+const visitedSet = p => new Set(p.map(([r, c]) => key(r, c)));
+function moves(r, c, vis) {
+  return JUMPS.map(([dr, dc]) => [r + dr, c + dc]).filter(([a, b]) => inside(a, b) && !vis.has(key(a, b)));
+}
+const degree = (r, c, vis) => moves(r, c, vis).length;
+
+function warnsdorff(p) {
+  const vis = visitedSet(p), [r, c] = p[p.length - 1];
+  return moves(r, c, vis).sort((a, b) => degree(a[0], a[1], vis) - degree(b[0], b[1], vis))[0] || null;
+}
+
+// Iterative backtracking, candidate moves ordered by Warnsdorff's rule
+function solveFrom(start) {
+  const p = start.slice(), vis = visitedSet(p), stack = [];
+  const order = () => { const [r, c] = p[p.length - 1];
+    return moves(r, c, vis).sort((a, b) => degree(a[0], a[1], vis) - degree(b[0], b[1], vis)); };
+  stack.push({ opts: order(), i: 0 });
+  let steps = 0;
+  while (stack.length && p.length < N * N) {
+    if (++steps > 2e6) return null;
+    const top = stack[stack.length - 1];
+    if (top.i < top.opts.length) {
+      const m = top.opts[top.i++]; p.push(m); vis.add(key(m[0], m[1])); stack.push({ opts: order(), i: 0 });
+    } else {
+      stack.pop(); if (p.length <= start.length) return null;
+      const m = p.pop(); vis.delete(key(m[0], m[1]));
+    }
+  }
+  return p.length === N * N ? p : null;
+}
+
+function render() {
+  const board = $("board");
+  board.style.gridTemplateColumns = board.style.gridTemplateRows = `repeat(${N}, 1fr)`;
+  board.style.fontSize = `min(${32 / N}vw, ${200 / N}px)`;
+  board.innerHTML = "";
+  const vis = visitedSet(path), cur = path[path.length - 1];
+  const legal = cur ? moves(cur[0], cur[1], vis) : [];
+  const legalSet = new Set(legal.map(([r, c]) => key(r, c)));
+  const stuck = cur && legal.length === 0 && path.length < N * N;
+  // unvisited squares that no longer have any unvisited neighbour (can never be reached and left)
+  const dead = new Set();
+  if (cur) for (let r = 0; r < N; r++) for (let c = 0; c < N; c++)
+    if (!vis.has(key(r, c)) && JUMPS.every(([dr, dc]) => { const a = r + dr, b = c + dc;
+        return !inside(a, b) || (vis.has(key(a, b)) && !(a === cur[0] && b === cur[1])); })) dead.add(key(r, c));
+
+  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+    const el = document.createElement("div"), k = key(r, c);
+    el.className = "cell " + ((r + c) % 2 ? "d" : "l");
+    el.title = name(r, c);
+    const idx = path.findIndex(([a, b]) => a === r && b === c);
+    if (cur && cur[0] === r && cur[1] === c) el.innerHTML = '<span class="knight">♞</span>';
+    else if (idx >= 0) { el.classList.add("visited"); el.innerHTML = `<span>${idx + 1}</span>`; }
+    if (legalSet.has(k)) el.classList.add("move");
+    if (hintSq && hintSq[0] === r && hintSq[1] === c) el.classList.add("hint");
+    if (dead.has(k)) el.classList.add("dead");
+    el.onclick = () => click(r, c, legalSet.has(k));
+    board.appendChild(el);
+  }
+  const svg = $("path");
+  svg.setAttribute("viewBox", `0 0 ${N} ${N}`);
+  svg.innerHTML = path.length > 1 ? `<polyline fill="none" stroke="var(--accent)" stroke-width="0.05" stroke-linejoin="round"
+    opacity=".7" points="${path.map(([r, c]) => `${c + .5},${r + .5}`).join(" ")}"/>` : "";
+
+  $("count").textContent = `Visited: ${path.length} / ${N * N}`;
+  $("undo").disabled = !path.length;
+  $("hint").disabled = $("solve").disabled = !cur || stuck || path.length === N * N;
+  const msg = $("msg"); msg.className = ""; $("status").textContent = "";
+  if (!cur) msg.textContent = "Click any square to place the knight.";
+  else if (path.length === N * N) { msg.className = "win"; $("status").textContent = "🏆 Complete";
+    msg.textContent = `Well done! The knight visited all ${N * N} squares.`; }
+  else if (stuck) { msg.className = "bad"; $("status").textContent = "❌ Stuck";
+    const all = JUMPS.map(([dr, dc]) => [cur[0] + dr, cur[1] + dc]).filter(([a, b]) => inside(a, b));
+    msg.innerHTML = `<strong>The knight is stuck on ${name(...cur)}.</strong> Every square it can jump to
+      (${all.map(s => name(...s)).join(", ")}) has already been visited, and ${N * N - path.length} squares are still left.
+      Use <b>Undo</b> to go back.`; }
+  else if (dead.size) { msg.className = "bad";
+    msg.innerHTML = `<strong>Warning:</strong> ${[...dead].map(k => name(Math.floor(k / N), k % N)).join(", ")}
+      ${dead.size > 1 ? "have" : "has"} no unvisited neighbours left (red outline). A knight could still end its tour on one such
+      square, but ${dead.size > 1 ? "two or more of them make the tour impossible" : "it must be the very last square"}.`; }
+  else msg.textContent = `${legal.length} possible move${legal.length > 1 ? "s" : ""}. ${N * N - path.length} squares to go.`;
+}
+
+function click(r, c, legal) {
+  stopAnim(); hintSq = null;
+  if (!path.length) path.push([r, c]);
+  else if (legal) path.push([r, c]);
+  render();
+}
+function stopAnim() { clearInterval(timer); timer = null; }
+
+$("new").onclick = () => { stopAnim(); N = +$("size").value; path = []; hintSq = null; render(); };
+$("undo").onclick = () => { stopAnim(); path.pop(); hintSq = null; render(); };
+$("hint").onclick = () => { hintSq = warnsdorff(path); render(); };
+$("solve").onclick = () => {
+  stopAnim(); hintSq = null;
+  const full = solveFrom(path);
+  if (!full) { render(); $("msg").className = "bad";
+    $("msg").innerHTML = "<strong>No complete tour exists from this position.</strong> Undo a few moves and try again."; return; }
+  timer = setInterval(() => { if (path.length >= full.length) return stopAnim(); path.push(full[path.length]); render(); }, 60);
+};
+render();
+</script>
+</body>
+</html>
